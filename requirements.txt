@@ -1,0 +1,29 @@
+# FSPG-SAR: preliminary dependency list for the forthcoming code release.
+# Source code, weights, and datasets are not included in this project preview.
+# This is not a tested, fully pinned environment lockfile.
+# Select a matching torch / torchvision pair for your CUDA installation.
+# Teacher-model-specific compiled dependencies will be documented at release.
+
+# Core model and image processing
+torch>=2.0,<3.0
+torchvision>=0.15,<1.0
+numpy>=1.24,<2.0
+scipy>=1.10
+opencv-python>=4.8
+scikit-image>=0.21
+Pillow>=9.5
+tqdm>=4.65
+
+# Evaluation and visualization
+matplotlib>=3.7
+lpips>=0.1.4
+pytorch-fid>=0.3.0
+
+# Interactive generation interface
+PyQt5>=5.15,<6.0
+
+# Supporting dependencies for the teacher network
+timm>=0.9
+einops>=0.6
+fvcore>=0.1.5
+pytorch-msssim>=1.0
