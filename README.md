@@ -35,23 +35,24 @@ The following GIF shows the user-controlled SAR image generation process:
 
 
 
-## Code and Data Availability
+## Datasets
 
-Experiments use HRSID, SSDD, and RSDD-SAR. The planned release will document the experimental partitions, project-specific annotations, prior construction, training, inference, evaluation, and interactive generation workflow.
+Experiments use HRSID, SSDD, and RSDD-SAR. We supplement these
+benchmarks with manually annotated oriented bounding boxes for
+small ships and horizontal bounding boxes for land regions.
+HRSID and SSDD include both inshore and offshore scenes;
+the RSDD-SAR collection used here consists entirely of inshore scenes.
 
-**The code and project-specific dataset resources will be released after acceptance of the paper.** Original benchmark imagery remains subject to the respective dataset providers' terms; the release will identify the appropriate original sources and provide project-generated resources where redistribution is permitted.
+| Dataset | Train | Validation | Test | Total |
+| --- | ---: | ---: | ---: | ---: | 
+| HRSID | 1,472 | 184 | 185 | 1,841 |
+| SSDD | 912 | 114 | 114 | 1,140 | 
+| RSDD-SAR | 500 | 100 | 100 | 700 | 
 
-| Resource | Availability |
-| --- | --- |
-| Framework and qualitative figures | Available in this preview |
-| Source code and execution instructions | After paper acceptance |
-| Trained model checkpoints | After paper acceptance |
-| Project-specific annotations, split definitions, and prior resources | After paper acceptance |
+The RSDD-SAR counts include geometric augmentation of the
+training partition, without brightness augmentation.
 
 ## Environment Preview
 
 The accompanying [`requirements.txt`](requirements.txt) lists preliminary Python dependencies for the planned implementation. It is an environment preview, not an executable release: installing these packages does not provide the unreleased code, weights, or data. Tested package versions and any teacher-model-specific installation steps will be documented with the full release.
 
-## Publication
-
-Publication details and citation information will be added after acceptance.
