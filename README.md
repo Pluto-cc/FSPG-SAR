@@ -27,6 +27,14 @@ The framework includes:
 
 *Each row presents the same scene across methods. Columns: (a) RealSAR; (b) Improved cGAN; (c) Improved Pix2Pix; (d) SARGAN; (e) LocSAR; (f) LayoutDiffusion; (g) CondFusionSAR; (h) SGPMamba (Teacher); (i) FSPG-SAR (Ours).*
 
+## UI Demonstration
+
+The following GIF shows the user-controlled SAR image generation process:
+
+![FSPG-SAR UI demonstration](sar_ui_demo.gif)
+
+
+
 ## Code and Data Availability
 
 Experiments use HRSID, SSDD, and RSDD-SAR. The planned release will document the experimental partitions, project-specific annotations, prior construction, training, inference, evaluation, and interactive generation workflow.
