@@ -34,7 +34,7 @@ At inference, the student requires only the spatial prior and frequency conditio
 | Dataset | Train | Validation | Test | Total | Download |
 | --- | ---: | ---: | ---: | ---: | --- |
 | HRSID | 1,472 | 184 | 185 | 1,841 | [Google Drive](https://drive.google.com/file/d/1n9Kj0s_4DJE04nBxYYgWTLwzoRNEwHvc/view?usp=sharing)|
-| SSDD | 912 | 114 | 114 | 1,140 | [Google Drive] (https://drive.google.com/file/d/1n9Kj0s_4DJE04nBxYYgWTLwzoRNEwHvc/view?usp=sharing). |
+| SSDD | 912 | 114 | 114 | 1,140 | [Google Drive](https://drive.google.com/file/d/1n9Kj0s_4DJE04nBxYYgWTLwzoRNEwHvc/view?usp=sharing) |
 | RSDD-SAR | 500 | 100 | 100 | 700 | [Google Drive](https://drive.google.com/file/d/1n9Kj0s_4DJE04nBxYYgWTLwzoRNEwHvc/view?usp=sharing) |
 
 The teacher weights can be found at this url: https://drive.google.com/file/d/1HrG2nIy0o1U6XuhesfZyrupf02rK8ZmY/view?usp=sharing
