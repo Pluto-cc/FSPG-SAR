@@ -37,6 +37,8 @@ At inference, the student requires only the spatial prior and frequency conditio
 | SSDD | 912 | 114 | 114 | 1,140 | [Google Drive] (https://drive.google.com/file/d/1n9Kj0s_4DJE04nBxYYgWTLwzoRNEwHvc/view?usp=sharing). |
 | RSDD-SAR | 500 | 100 | 100 | 700 | [Google Drive](https://drive.google.com/file/d/1n9Kj0s_4DJE04nBxYYgWTLwzoRNEwHvc/view?usp=sharing) |
 
+The teacher weights can be found at this url: https://drive.google.com/file/d/1HrG2nIy0o1U6XuhesfZyrupf02rK8ZmY/view?usp=sharing
+
 Each package contains the corresponding annotations and real SAR images organized into predefined training, validation, and test partitions. Small ships are annotated with oriented bounding boxes, while land regions are annotated with horizontal bounding boxes.
 
 The RSDD-SAR package contains 700 images, including geometrically augmented samples. No brightness augmentation is applied. Please retain the released data partitions when preparing inputs and conducting experiments.
@@ -208,6 +210,8 @@ Generated images are saved directly in `inference/HRSID_test/`. For SSDD or RSDD
 
 `evaluate_zhibiao.py` computes PSNR, SSIM, FID, SAR-FID, and LPIPS. SAR-FID requires the fixed SAR-domain encoder checkpoint used by the evaluation protocol:
 
+The weights for calculating the SAR-FID metric can be obtained from this url: https://drive.google.com/file/d/1HrG2nIy0o1U6XuhesfZyrupf02rK8ZmY/view?usp=sharing
+
 ```bash
 python evaluate_zhibiao.py \
   --real_dir datasets/HRSID-OBB/realSAR/test \
@@ -219,9 +223,8 @@ python evaluate_zhibiao.py \
   --lpips_net alex
 ```
 
-`stdzhibiao.py` computes the local GLCM distance, radial PSD distance, and small-ship detection probability. Use the same training-fitted GLCM statistics and evaluation settings for every compared method; see [README_STDZHIBIAO.md](README_STDZHIBIAO.md) for calibration and evaluation commands.
+`stdzhibiao.py` computes the local GLCM distance, radial PSD distance, and small-ship detection probability. Use the same training-fitted GLCM statistics and evaluation settings for every compared method.
 
-Additional texture metrics are available in `tebiezhibiao.py`; see [README_TEBIEZHIBIAO.md](README_TEBIEZHIBIAO.md).
 
 ## UI Demonstration
 
