@@ -2,9 +2,7 @@
 
 **A Frequency-Spatial Dual Prior-Guided Model for High-Fidelity SAR Ship Generation in Complex Backgrounds**
 
-Official implementation of FSPG-SAR. The source code is publicly available in this repository. Dataset packages are being uploaded to Google Drive; download links will be added below when the upload is complete.
-
-[Overview](#overview) | [Datasets](#datasets) | [Installation](#installation) | [Training](#training) | [Inference](#inference) | [Evaluation](#evaluation) | [UI Demonstration](#ui-demonstration)
+Official implementation of FSPG-SAR. The source code and dataset packages are publicly available. The dataset packages contain the real SAR images with predefined training, validation, and test splits, together with the corresponding annotations. Spatial priors, frequency conditions, and training supervision targets can be generated using the provided preprocessing code.
 
 ## Overview
 
@@ -33,49 +31,65 @@ At inference, the student requires only the spatial prior and frequency conditio
 
 ## Datasets
 
-Experiments use HRSID, SSDD, and RSDD-SAR. We supplement these benchmarks with manually annotated oriented bounding boxes for small ships and horizontal bounding boxes for land regions. HRSID and SSDD include both inshore and offshore scenes; the RSDD-SAR collection used here consists entirely of inshore scenes.
-
-| Dataset | Train | Validation | Test | Total | Google Drive |
+| Dataset | Train | Validation | Test | Total | Download |
 | --- | ---: | ---: | ---: | ---: | --- |
-| HRSID | 1,472 | 184 | 185 | 1,841 | Upload in progress |
-| SSDD | 912 | 114 | 114 | 1,140 | Upload in progress |
-| RSDD-SAR | 500 | 100 | 100 | 700 | Upload in progress |
+| HRSID | 1,472 | 184 | 185 | 1,841 | [Google Drive](https://drive.google.com/file/d/1n9Kj0s_4DJE04nBxYYgWTLwzoRNEwHvc/view?usp=sharing)|
+| SSDD | 912 | 114 | 114 | 1,140 | [Google Drive] (https://drive.google.com/file/d/1n9Kj0s_4DJE04nBxYYgWTLwzoRNEwHvc/view?usp=sharing). |
+| RSDD-SAR | 500 | 100 | 100 | 700 | [Google Drive](https://drive.google.com/file/d/1n9Kj0s_4DJE04nBxYYgWTLwzoRNEwHvc/view?usp=sharing) |
 
-The RSDD-SAR counts include geometric augmentation of the training partition. Image intensity is preserved without brightness augmentation. Use the released partitions consistently across training, validation, and testing.
+Each package contains the corresponding annotations and real SAR images organized into predefined training, validation, and test partitions. Small ships are annotated with oriented bounding boxes, while land regions are annotated with horizontal bounding boxes.
 
-Original benchmark imagery is credited to the HRSID, SSDD, and RSDD-SAR providers. This project supplies additional annotations and the experimental preparation used by FSPG-SAR.
+The RSDD-SAR package contains 700 images, including geometrically augmented samples. No brightness augmentation is applied. Please retain the released data partitions when preparing inputs and conducting experiments.
+
+Spatial PriorSAR images, frequency conditions, RealSAR-derived frequency supervision targets, and normalization statistics are not included in the download packages. These derived products are generated locally using the preprocessing workflow below.
+
+Original benchmark imagery is credited to the HRSID, SSDD, and RSDD-SAR providers. This release provides the additional annotations and data partitions used in our experiments.
 
 ### Dataset Layout
 
-Place each prepared dataset under `datasets/`:
+Extract the downloaded packages under `datasets/`:
 
 ```text
 datasets/
 ├── HRSID-OBB/
 ├── SSDD/
-└── RSDD-SAR_aug700/
+└── RSDD-Aug700/
 ```
 
-Each prepared dataset uses the following layout:
+Before preprocessing, each dataset contains:
 
 ```text
 DATASET_ROOT/
-├── realSAR/                  # Reference SAR images
+├── Annotations/              # XML annotations
+└── realSAR/                  # Real SAR images
+    ├── train/
+    ├── val/
+    └── test/
+```
+
+Keep the annotation layout supplied in the archive. Images and annotations are matched by filename stem.
+
+Preprocessing creates the following additional products:
+
+```text
+DATASET_ROOT/
+├── scattering/               # Spatial PriorSAR images
 │   ├── train/
 │   ├── val/
 │   └── test/
-├── Annotations/              # XML annotations; preserve the released layout
-├── scattering/               # Spatial PriorSAR; train/val/test
-├── frequency_input/          # Analytic frequency conditions; train/val/test
-├── frequency_prior/          # RealSAR descriptor targets; train/val/test
+├── frequency_input/          # Analytic six-channel frequency conditions
+│   ├── train/
+│   ├── val/
+│   └── test/
+├── frequency_prior/          # RealSAR-derived frequency supervision targets
+│   ├── train/
+│   ├── val/
+│   └── test/
 ├── frequency_input_stats_train.json
-├── frequency_stats_train.json
-└── glcm_stats_train.json     # Evaluation asset, when provided or fitted
+└── frequency_stats_train.json
 ```
 
-Files in the image and frequency directories are paired by filename stem. Some configurations use `priorSAR/` instead of `scattering/`; the training launchers support either name.
-
-The two frequency products have different roles: `frequency_input` is the generation condition, whereas `frequency_prior` contains RealSAR-derived supervision targets. Inference uses `frequency_input`. Input and target normalization statistics are fitted separately on their respective training partitions.
+`frequency_input` provides the frequency condition supplied to the student network. `frequency_prior` contains RealSAR-derived descriptors used only for training supervision and is not an inference input. The two frequency products use separate normalization statistics fitted exclusively on their respective training partitions.
 
 ## Installation
 
@@ -97,15 +111,65 @@ Teacher-guided training additionally requires the SGPMamba source, its dataset-m
 
 ## Data Preparation
 
-The dataset must contain the spatial priors, analytic frequency inputs, RealSAR descriptor targets, and their training statistics before training. Keep the released train/validation/test membership unchanged when generating derived products.
+Run preprocessing after installing the required dependencies. The following example prepares HRSID. For SSDD or RSDD-SAR, change `DATASET_ROOT` to `datasets/SSDD` or `datasets/RSDD-SAR_aug700`, respectively.
 
-For the augmented RSDD-SAR dataset, the preparation entry point is:
+### Generate Spatial and Frequency Products
+
+```bash
+DATASET_ROOT="datasets/HRSID-OBB"
+
+python prior.py \
+  --img_dir "$DATASET_ROOT/realSAR" \
+  --xml_dir "$DATASET_ROOT/Annotations" \
+  --output_dir "$DATASET_ROOT" \
+  --preserve_split_layout \
+  --prior_model physics_spectral \
+  --frequency_source real \
+  --frequency_normalization none \
+  --roughness_assignment fixed \
+  --land_roughness_q 50 \
+  --sea_roughness_q 50 \
+  --fft_window 64 \
+  --fft_stride 16 \
+  --seed 2026
+```
+
+This command generates spatial PriorSAR images, analytic frequency conditions, and RealSAR-derived frequency supervision targets while preserving the released train/validation/test directory structure.
+
+### Fit and Apply Frequency Normalization
+
+Fit the input and supervision statistics separately using training data, then apply the corresponding statistics to all three partitions:
+
+```bash
+for PRODUCT in frequency_input frequency_prior; do
+  if [ "$PRODUCT" = "frequency_input" ]; then
+    STATS="$DATASET_ROOT/frequency_input_stats_train.json"
+  else
+    STATS="$DATASET_ROOT/frequency_stats_train.json"
+  fi
+
+  python prior.py \
+    --fit_frequency_stats "$DATASET_ROOT/$PRODUCT/train" \
+    --stats_output "$STATS"
+
+  python prior.py \
+    --apply_frequency_stats "$STATS" \
+    --frequency_prior_dirs \
+      "$DATASET_ROOT/$PRODUCT/train" \
+      "$DATASET_ROOT/$PRODUCT/val" \
+      "$DATASET_ROOT/$PRODUCT/test"
+done
+```
+
+Validation and test data do not contribute to fitting the normalization statistics. Keep the released partitions unchanged throughout preprocessing.
+
+For the released 700-image RSDD-SAR dataset, the same preparation workflow is also available through:
 
 ```bash
 bash prepare_rsdd_aug700.sh datasets/RSDD-SAR_aug700
 ```
 
-This regenerates derived priors and statistics for the existing split. For the detailed RSDD-SAR preparation workflow, see [README_RSDD_SCRATCH.md](README_RSDD_SCRATCH.md).
+The RSDD-SAR package already includes the augmented samples; no additional augmentation is required.
 
 ## Training
 
@@ -118,25 +182,6 @@ python train_hrsid_scratch_200.py \
   --dataset_root datasets/HRSID-OBB \
   --preflight_only
 ```
-
-Start HRSID training after placing the matching teacher checkpoint at the path below:
-
-```bash
-CUDA_VISIBLE_DEVICES=0 \
-OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 \
-python -X faulthandler train_hrsid_scratch_200.py \
-  --dataset_root datasets/HRSID-OBB \
-  --teacher_checkpoint teacherweight/HRSID/sgpmamba_teacher_256_best.pth \
-  --output_dir studentweight/HRSID_scratch_restart_v1
-```
-
-Use `train_ssdd_scratch_200.py` and `train_rsdd_scratch_200.py` for the other datasets, supplying the corresponding dataset and teacher paths. Use a new output directory for each training run.
-
-Detailed instructions:
-
-- [HRSID](README_HRSID_SCRATCH_RESTART.md)
-- [SSDD](README_SSDD_SCRATCH.md)
-- [RSDD-SAR](README_RSDD_SCRATCH.md)
 
 ## Inference
 
