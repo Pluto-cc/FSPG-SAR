@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""FSPG-SAR inference using PriorSAR and its derived frequency conditions."""
 
 from __future__ import annotations
 
@@ -102,7 +101,6 @@ def apply_spatial_ablation(
     disable_fdtrb_spatial: bool,
     disable_sffg_calibration: bool,
 ) -> None:
-    """Disable learned non-frequency residual paths for inference diagnosis."""
 
     fdtrb_changed = []
     sffg_changed = []
@@ -153,7 +151,7 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
             "Generate RealSAR using PriorSAR and frequency conditions extracted "
-            "from that same PriorSAR."
+            "from user parameters (or legacy PriorSAR FFT inputs)."
         )
         )
     parser.add_argument(
@@ -316,10 +314,6 @@ def checkpoint_model_options(payload, decode_override: Optional[int]):
     saved = payload.get("args", {}) if isinstance(payload, Mapping) else {}
     decode_channels = decode_override or int(saved.get("decode_channels", 64))
     use_lsm = bool(saved.get("use_lsm", False))
-    # The training-only frequency head is omitted automatically by the strict
-    # SPG-Lite protocol even when the legacy ``no_frequency_head`` CLI flag was
-    # not present.  Infer its existence from the actual state dict so strict
-    # checkpoint loading remains reliable for both protocols.
     state = clean_state_dict(extract_state_dict(payload))
     use_frequency_head = any(
         name.startswith("decoder.frequency_head.") for name in state
@@ -328,7 +322,9 @@ def checkpoint_model_options(payload, decode_override: Optional[int]):
         name.startswith("ship_attention.") for name in state
     )
     architecture_version = str(saved.get("architecture_version", "legacy"))
-    if any(name.startswith("decoder.local_mod") for name in state):
+    if any(name.startswith("decoder.local_mod1.") for name in state):
+        architecture_version = "local_v3"
+    elif any(name.startswith("decoder.local_mod") for name in state):
         architecture_version = "local_v2"
     return (
         decode_channels,
@@ -337,6 +333,22 @@ def checkpoint_model_options(payload, decode_override: Optional[int]):
         use_ship_attention,
         architecture_version,
     )
+
+
+def checkpoint_refinement_version(payload):
+    state = clean_state_dict(extract_state_dict(payload))
+    has_base_detail = any(
+        name.startswith("refine_layers.") and
+        (".base_branch." in name or ".detail_branch." in name)
+        for name in state
+    )
+    has_legacy = any(
+        name.startswith(("refine_layers.0.conv.", "refine_layers.1.conv."))
+        for name in state
+    )
+    if has_base_detail and has_legacy:
+        raise ValueError("Checkpoint mixes legacy and base_detail refinement tensors")
+    return "base_detail" if has_base_detail else "legacy"
 
 
 def pad_inputs(prior: torch.Tensor, frequency: torch.Tensor, target_h: int, target_w: int):
@@ -490,14 +502,32 @@ def main() -> None:
         use_ship_attention,
         architecture_version,
     ) = checkpoint_model_options(payload, args.decode_channels)
-    model = FSPGSAR(
-        decode_channels=decode_channels,
-        pretrained_backbone=False,
-        use_lsm=use_lsm,
-        use_frequency_head=use_frequency_head,
-        use_ship_attention=use_ship_attention,
-        architecture_version=architecture_version,
-    )
+    profile = payload.get("args", {}).get("ablation_profile", "full") if isinstance(payload, Mapping) else "full"
+    if profile == "spatial_baseline":
+        if args.disable_frequency != "none" or args.disable_fdtrb_spatial or args.disable_sffg_calibration:
+            raise ValueError("Spatial baseline already omits those modules; do not add full-model diagnostic switches")
+        from fspg_ablation_spatial import SpatialBaseline
+        model = SpatialBaseline(decode_channels=decode_channels, use_lsm=use_lsm)
+        print("Loading Spatial Baseline checkpoint (no LFPE/M/A/RLH).", flush=True)
+    elif profile == "baseline_lfpe_m":
+        if args.disable_frequency != "none" or args.disable_fdtrb_spatial or args.disable_sffg_calibration:
+            raise ValueError("Use the trained LFPE+M profile without full-model diagnostic switches")
+        from fspg_ablation_lfpe_m import LFPEMBaseline
+        model = LFPEMBaseline(decode_channels=decode_channels, use_lsm=use_lsm,
+                             architecture_version=architecture_version)
+        print("Loading Baseline + LFPE + M checkpoint (no A/RLH/frequency head/KD).", flush=True)
+    elif profile == "full":
+        model = FSPGSAR(
+            decode_channels=decode_channels,
+            pretrained_backbone=False,
+            use_lsm=use_lsm,
+            use_frequency_head=use_frequency_head,
+            use_ship_attention=use_ship_attention,
+            architecture_version=architecture_version,
+            refinement_version=checkpoint_refinement_version(payload),
+        )
+    else:
+        raise ValueError(f"Unknown checkpoint ablation profile: {profile!r}")
     model.load_state_dict(clean_state_dict(extract_state_dict(payload)), strict=True)
     print(
         f"Requested frequency ablation: {args.disable_frequency}",
