@@ -44,7 +44,7 @@ class PSFCRDecoder(nn.Module):
         d1, d2, d3 = decode_channels, decode_channels * 2, decode_channels * 4
         self.use_lsm = bool(use_lsm)
         self.use_frequency_head = bool(use_frequency_head)
-        if architecture_version not in {"legacy", "local_v2"}:
+        if architecture_version not in {"legacy", "local_v2", "local_v3"}:
             raise ValueError(f"Unknown decoder architecture: {architecture_version!r}")
         self.architecture_version = architecture_version
 
@@ -68,12 +68,10 @@ class PSFCRDecoder(nn.Module):
         # waves in the final image.
         self.reconstruct0 = FDTRB(d1, None)
 
-        # V2 keeps the inherited decoder numerically intact and adds only two
-        # zero-start local conditioning blocks.  Stage 3 (1/16) controls
-        # medium-range correlation; stage 2 (1/8) controls local roughness.
-        # No full-resolution injection is used, which avoids prior-shaped
-        # waves and ship-boundary halos.
-        if self.architecture_version == "local_v2":
+        # Keep V2's two-stage topology for its existing checkpoints. V3 adds
+        # the paper's third zero-start modulator at stage 1 (1/4 resolution).
+        # Neither local architecture injects frequency at full resolution.
+        if self.architecture_version in {"local_v2", "local_v3"}:
             self.local_mod3 = LocalSpatialFrequencyModulator(d3, f3)
             self.local_mod2 = LocalSpatialFrequencyModulator(d2, f2)
         # Names are retained from LiteDecoder for output-head weight transfer.
@@ -85,10 +83,12 @@ class PSFCRDecoder(nn.Module):
             self.lsm2 = LSM(d2, out_channels)
             self.lsm1 = LSM(d1, out_channels)
         if self.use_frequency_head:
-            if self.architecture_version == "local_v2":
+            if self.architecture_version in {"local_v2", "local_v3"}:
                 self.frequency_head = LocalFrequencyReconstructionHead(d2, 6)
             else:
                 self.frequency_head = FrequencyReconstructionHead(d1, 6)
+        if self.architecture_version == "local_v3":
+            self.local_mod1 = LocalSpatialFrequencyModulator(d1, f1)
 
     def forward(
         self,
@@ -101,7 +101,7 @@ class PSFCRDecoder(nn.Module):
         auxiliary = []
         decoder_features = {}
 
-        if self.architecture_version == "local_v2":
+        if self.architecture_version in {"local_v2", "local_v3"}:
             # The legacy global conditioner is retained in the state dict for
             # checkpoint compatibility, but V2 deliberately preserves the C2
             # bottleneck and performs spatial conditioning at aligned scales.
@@ -112,7 +112,7 @@ class PSFCRDecoder(nn.Module):
         x = self.up4(x, s3.shape[-2:])
         x = self.reconstruct3(x, f3)
         x = self.fuse3(x, s3, f3)
-        if self.architecture_version == "local_v2":
+        if self.architecture_version in {"local_v2", "local_v3"}:
             x = self.local_mod3(x, f3)
         decoder_features["decoder_stage_3"] = x
         if self.use_lsm and self.training:
@@ -121,7 +121,7 @@ class PSFCRDecoder(nn.Module):
         x = self.up3(x, s2.shape[-2:])
         x = self.reconstruct2(x, f2)
         x = self.fuse2(x, s2, f2)
-        if self.architecture_version == "local_v2":
+        if self.architecture_version in {"local_v2", "local_v3"}:
             x = self.local_mod2(x, f2)
         decoder_features["decoder_stage_2"] = x
         if self.use_lsm and self.training:
@@ -130,6 +130,8 @@ class PSFCRDecoder(nn.Module):
         x = self.up2(x, s1.shape[-2:])
         x = self.reconstruct1(x, f1)
         x = self.fuse1(x, s1, f1)
+        if self.architecture_version == "local_v3":
+            x = self.local_mod1(x, f1)
         decoder_features["decoder_stage_1"] = x
         if self.use_lsm and self.training:
             auxiliary.append(self.lsm1(x, output_size))
@@ -144,7 +146,7 @@ class PSFCRDecoder(nn.Module):
         if self.use_frequency_head and self.training:
             frequency_head_feature = (
                 decoder_features["decoder_stage_2"]
-                if self.architecture_version == "local_v2"
+                if self.architecture_version in {"local_v2", "local_v3"}
                 else x
             )
             frequency_prediction = self.frequency_head(
