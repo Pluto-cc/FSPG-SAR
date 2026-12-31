@@ -1,9 +1,3 @@
-"""Lightweight spatial-frequency modules for FSPG-SAR.
-
-The retained SPG-Lite components are BilinearUpsample, LSM and RRH.  LFPE,
-SFFG and FDTRB are the FSPG-SAR additions.  Frequency channels are ordered as
-three band energies followed by horizontal/vertical/diagonal direction ratios.
-"""
 
 from __future__ import annotations
 
@@ -60,12 +54,10 @@ class DepthwiseSeparableConv(nn.Module):
 
 
 class BilinearUpsample(nn.Module):
-    """The original SPG-Lite bilinear upsampling and 1x1 alignment."""
 
     def __init__(self, in_channels: int, out_channels: int, scale_factor: int = 2):
         super().__init__()
         self.scale_factor = scale_factor
-        # Keep the original SPG-Lite attribute name for checkpoint reuse.
         self.conv = nn.Conv2d(in_channels, out_channels, 1)
 
     def forward(self, x: torch.Tensor, output_size=None) -> torch.Tensor:
@@ -82,11 +74,9 @@ class BilinearUpsample(nn.Module):
 
 
 class LSM(nn.Module):
-    """Original SPG-Lite local-supervision head."""
 
     def __init__(self, in_channels: int, out_channels: int = 1):
         super().__init__()
-        # `conv` matches LiteNet.LSM so its weights remain directly reusable.
         self.conv = nn.Sequential(nn.Conv2d(in_channels, out_channels, 3, padding=1), nn.Tanh())
 
     def forward(self, x: torch.Tensor, output_size: Tuple[int, int]) -> torch.Tensor:
@@ -95,7 +85,6 @@ class LSM(nn.Module):
 
 
 class RRH(nn.Module):
-    """Original SPG-Lite residual refinement block."""
 
     def __init__(self, channels: int):
         super().__init__()
@@ -113,15 +102,6 @@ class RRH(nn.Module):
 
 
 class BaseDetailResidualBlock(nn.Module):
-    """Local base/detail refinement with a feature-level identity path.
-
-    L = AvgPool3x3(R), H = R - L
-    B = GELU(BN(Conv3x3(L))), T = GELU(BN(Conv3x3(H)))
-    R_next = GELU(R + B + T)
-
-    Pooling preserves spatial dimensions. Padded zeros are excluded from
-    the boundary average, so a constant feature has zero detail at borders.
-    """
 
     def __init__(self, channels: int):
         super().__init__()
@@ -137,7 +117,6 @@ class BaseDetailResidualBlock(nn.Module):
 
 
 class LFPE(nn.Module):
-    """Lightweight Frequency-Prior Encoder producing a four-scale pyramid."""
 
     def __init__(
         self,
@@ -148,7 +127,6 @@ class LFPE(nn.Module):
         if len(pyramid_channels) != 4:
             raise ValueError("LFPE requires four pyramid channel values")
         c1, c2, c3, c4 = pyramid_channels
-        # Two stride-2 separable convolutions align F1 with ResT S1 at 1/4.
         self.stem = nn.Sequential(
             ConvBNAct(in_channels, c1, 1, padding=0),
             DepthwiseSeparableConv(c1, c1, stride=2),
@@ -172,13 +150,6 @@ class LFPE(nn.Module):
 
 
 class SFFG(nn.Module):
-    """Calibrated spatial-frequency fusion without frequency-content leakage.
-
-    The SPG-Lite CAG path is retained.  Decoder/skip features first learn a
-    lightweight FCF-style calibration residual.  Frequency features are then
-    globally pooled and can only apply a bounded channel-wise modulation; no
-    spatial frequency map is projected or added to the reconstruction stream.
-    """
 
     def __init__(
         self,
@@ -187,8 +158,6 @@ class SFFG(nn.Module):
         frequency_channels: int,
     ):
         super().__init__()
-        # Original CAG spatial path (W_g/W_x/psi/relu) is deliberately kept,
-        # then extended with an independent frequency-compensation gate.
         hidden = decoder_channels
         self.W_g = nn.Conv2d(decoder_channels, hidden, 1)
         self.W_x = nn.Conv2d(skip_channels, hidden, 1)
@@ -228,9 +197,6 @@ class SFFG(nn.Module):
         spatial = spatial_weight * self.skip_projection(skip)
         fused = decoder + spatial
         calibration = self.calibration(torch.cat((decoder, spatial), dim=1))
-        # Keep the learned spatial correction subordinate to the inherited
-        # decoder/skip path.  Without this bound, repeated SFFG stages can
-        # spread a compact bright scatterer into a large response blob.
         fused = fused + (
             self.calibration_limit
             * torch.tanh(self.calibration_gain)
@@ -242,16 +208,12 @@ class SFFG(nn.Module):
 
 
 class FrequencyConditioner(nn.Module):
-    """Bounded global frequency conditioning for the deepest ResT feature."""
 
     def __init__(self, feature_channels: int, frequency_channels: int):
         super().__init__()
         self.pool = nn.AdaptiveAvgPool2d(1)
         self.scale = nn.Conv2d(frequency_channels, feature_channels, 1)
         self.gain = nn.Parameter(torch.zeros(()))
-        # ``gain=0`` already makes this block an exact identity at start-up.
-        # Keeping the projection trainable at its default initialization avoids
-        # the zero-times-zero gradient trap caused by zeroing both tensors.
 
     def forward(self, feature: torch.Tensor, frequency: torch.Tensor) -> torch.Tensor:
         scale = torch.tanh(self.scale(self.pool(frequency)))
@@ -259,13 +221,6 @@ class FrequencyConditioner(nn.Module):
 
 
 class LocalSpatialFrequencyModulator(nn.Module):
-    """Zero-start, spatially aligned frequency conditioning.
-
-    Unlike the legacy global conditioners, this block never pools the frequency
-    map to 1x1.  It predicts local FiLM-like scale and bias fields at the decoder
-    resolution.  A bounded scalar gate starts at exactly zero, so inserting the
-    block preserves the transferred C2/SPG-Lite output before training.
-    """
 
     def __init__(
         self,
@@ -303,7 +258,6 @@ class LocalSpatialFrequencyModulator(nn.Module):
 
 
 class FixedHaarDirectional(nn.Module):
-    """Parameter-free, stride-one Haar directional responses."""
 
     def __init__(self):
         super().__init__()
@@ -344,12 +298,6 @@ class SqueezeExcitation(nn.Module):
 
 
 class FDTRB(nn.Module):
-    """Haar-guided multi-scale local directional texture reconstruction.
-
-    Direction maps are extracted from the current spatial feature itself.
-    LFPE features contribute global channel context only, preventing smooth
-    sliding-FFT maps from being copied into the reconstructed image.
-    """
 
     def __init__(
         self,
@@ -359,9 +307,6 @@ class FDTRB(nn.Module):
     ):
         super().__init__()
         expanded = channels * expansion
-        # The TAAC base keeps its original names and operations.  This allows
-        # an SPG-Lite checkpoint to initialize the base while the diagonal and
-        # frequency-guided paths remain new FSPG-SAR parameters.
         self.pw1 = nn.Conv2d(channels, expanded, 1)
         self.bn1 = nn.BatchNorm2d(expanded)
         self.dw_h = nn.Conv2d(
@@ -459,7 +404,6 @@ class FDTRB(nn.Module):
 
 
 class FrequencyReconstructionHead(nn.Module):
-    """Training-only head predicting global frequency mean/std statistics."""
 
     def __init__(self, in_channels: int, out_channels: int = 6):
         super().__init__()
@@ -477,7 +421,6 @@ class FrequencyReconstructionHead(nn.Module):
 
 
 class LocalFrequencyReconstructionHead(nn.Module):
-    """Predict a low-resolution six-channel local frequency descriptor map."""
 
     def __init__(self, in_channels: int, out_channels: int = 6):
         super().__init__()
