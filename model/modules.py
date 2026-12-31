@@ -112,6 +112,30 @@ class RRH(nn.Module):
         return self.relu(x + self.conv(x))
 
 
+class BaseDetailResidualBlock(nn.Module):
+    """Local base/detail refinement with a feature-level identity path.
+
+    L = AvgPool3x3(R), H = R - L
+    B = GELU(BN(Conv3x3(L))), T = GELU(BN(Conv3x3(H)))
+    R_next = GELU(R + B + T)
+
+    Pooling preserves spatial dimensions. Padded zeros are excluded from
+    the boundary average, so a constant feature has zero detail at borders.
+    """
+
+    def __init__(self, channels: int):
+        super().__init__()
+        self.pool = nn.AvgPool2d(3, stride=1, padding=1, count_include_pad=False)
+        self.base_branch = ConvBNAct(channels, channels, 3)
+        self.detail_branch = ConvBNAct(channels, channels, 3)
+        self.activation = nn.GELU()
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        base = self.pool(x)
+        detail = x - base
+        return self.activation(x + self.base_branch(base) + self.detail_branch(detail))
+
+
 class LFPE(nn.Module):
     """Lightweight Frequency-Prior Encoder producing a four-scale pyramid."""
 
@@ -473,6 +497,7 @@ class LocalFrequencyReconstructionHead(nn.Module):
 
 
 __all__ = [
+    "BaseDetailResidualBlock",
     "BilinearUpsample",
     "FDTRB",
     "FixedHaarDirectional",
