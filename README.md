@@ -167,9 +167,7 @@ Validation and test data do not contribute to fitting the normalization statisti
 
 For the released 700-image RSDD-SAR dataset, the same preparation workflow is also available through:
 
-```bash
-bash prepare_rsdd_aug700.sh datasets/RSDD-SAR_aug700
-```
+fspg_aument.py
 
 The RSDD-SAR package already includes the augmented samples; no additional augmentation is required.
 
