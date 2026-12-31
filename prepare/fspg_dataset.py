@@ -1,4 +1,3 @@
-"""Unified four-modality Dataset for HRSID, SSDD and RSDD FSPG-SAR data."""
 
 from __future__ import annotations
 
@@ -49,13 +48,6 @@ def _read_gray(path: Path) -> np.ndarray:
 
 
 class FSPGDataset(Dataset):
-    """Paired PriorSAR, input/target frequency priors and RealSAR Dataset.
-
-    The same crop, rotation and flip is applied to every spatially aligned
-    modality.  A 90-degree rotation also swaps horizontal/vertical direction
-    channels in raw descriptor space before destination-channel standardization;
-    diagonal combines both diagonals and therefore remains unchanged.
-    """
 
     def __init__(
         self,
@@ -121,7 +113,6 @@ class FSPGDataset(Dataset):
         return len(self.stems)
 
     def _rng(self, index: int) -> np.random.Generator:
-        # Deterministic for a sample/epoch and independent of worker scheduling.
         value = (self.seed + self.epoch * 1_000_003 + index * 97_409) & 0xFFFFFFFF
         return np.random.default_rng(value)
 
