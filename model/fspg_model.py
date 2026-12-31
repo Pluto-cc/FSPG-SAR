@@ -1,3 +1,5 @@
+"""FSPG-SAR model: SPG-Lite backbone with frequency-guided reconstruction."""
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -21,7 +23,7 @@ from fspg_encoder import rest_lite
 
 
 class ShipPriorAttention(nn.Module):
-
+    """The optional PriorSAR ship-attention path used by later SPG-Lite runs."""
 
     def __init__(self, in_chans: int = 1, hidden_channels: int = 8, window_size: int = 7):
         super().__init__()
@@ -63,12 +65,7 @@ class FSPGSAR(nn.Module):
             standardized with frequency-input training statistics. The legacy
             PriorSAR-to-FFT input remains supported for older experiments.
 
-    Training/details output is a mapping.  Ordinary evaluation returns only
-    the final reconstructed SAR tensor for convenient deployment.
-
-    The explicit combination architecture_version="local_v3" and
-    refinement_version="base_detail" enables three local modulators and the
-    manuscript's AvgPool-based parallel refinement blocks, respectively.
+    
     """
 
     def __init__(
