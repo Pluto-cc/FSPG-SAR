@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Prepare released, already-split SAR datasets without changing their splits."""
 from __future__ import annotations
 
 import argparse
@@ -38,7 +37,6 @@ def sha256(path):
 
 
 def inventory(root, dataset):
-    """Return immutable input hashes; reject ambiguous or overlapping stems."""
     annotations = root / "Annotations"
     if not annotations.is_dir():
         raise FileNotFoundError(annotations)
