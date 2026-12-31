@@ -18,7 +18,7 @@ from modules import (
     RRH,
     SFFG,
 )
-from ResT import rest_lite
+from rest import rest_lite
 
 
 class ShipPriorAttention(nn.Module):
@@ -60,8 +60,9 @@ class FSPGSAR(nn.Module):
 
     Inputs:
         prior_sar: [B,1,H,W], normalized to [-1,1].
-        frequency_input: [B,6,H,W], extracted from PriorSAR and standardized
-            with the PriorSAR training split only.
+        frequency_input: [B,6,H,W], analytic regional spectral conditions,
+            standardized with frequency-input training statistics. The legacy
+            PriorSAR-to-FFT input remains supported for older experiments.
 
     Training/details output is a mapping.  Ordinary evaluation returns only
     the final reconstructed SAR tensor for convenient deployment.
@@ -79,7 +80,7 @@ class FSPGSAR(nn.Module):
         architecture_version: str = "legacy",
     ):
         super().__init__()
-        if architecture_version not in {"legacy", "local_v2"}:
+        if architecture_version not in {"legacy", "local_v2", "local_v3"}:
             raise ValueError(f"Unknown architecture version: {architecture_version!r}")
         self.architecture_version = architecture_version
         self.use_ship_attention = bool(use_ship_attention)
@@ -251,17 +252,17 @@ class FSPGSAR(nn.Module):
         }
 
     @torch.no_grad()
-    def enforce_local_v2_identity_paths(self) -> Dict[str, int]:
-        """Make every legacy FSPG extension an exact frozen identity in V2.
+    def enforce_local_identity_paths(self) -> Dict[str, int]:
+        """Freeze legacy extensions for the local V2/V3 architectures.
 
         The inherited CAG/TAAC base operations remain active.  Only the old
         global conditioning, SFFG calibration/frequency gates and FDTRB
-        directional/texture additions are zeroed.  V2 local modulators remain
+        directional/texture additions are zeroed. Local modulators remain
         trainable and start from their own zero gates.
         """
 
-        if self.architecture_version != "local_v2":
-            raise RuntimeError("Local-V2 identity enforcement requires local_v2")
+        if self.architecture_version not in {"local_v2", "local_v3"}:
+            raise RuntimeError("Local identity enforcement requires local_v2 or local_v3")
         zeroed = 0
         frozen = 0
 
@@ -311,15 +312,23 @@ class FSPGSAR(nn.Module):
             1 for module in self.modules()
             if isinstance(module, LocalSpatialFrequencyModulator)
         )
-        if local_count != 2:
+        expected_count = 3 if self.architecture_version == "local_v3" else 2
+        if local_count != expected_count:
             raise RuntimeError(
-                f"local_v2 expected two local modulators, found {local_count}"
+                f"{self.architecture_version} expected {expected_count} local modulators, "
+                f"found {local_count}"
             )
         return {
             "zeroed_legacy_gates": zeroed,
             "frozen_legacy_parameters": frozen,
             "local_modulators": local_count,
         }
+
+    def enforce_local_v2_identity_paths(self) -> Dict[str, int]:
+        """Compatibility entry point for existing two-stage experiments."""
+        if self.architecture_version != "local_v2":
+            raise RuntimeError("Use enforce_local_identity_paths for local_v3")
+        return self.enforce_local_identity_paths()
 
     def load_spglite_checkpoint(self, checkpoint: str) -> Dict[str, int]:
         """Warm-start all shape-compatible SPG-Lite parameters.
