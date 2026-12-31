@@ -1,10 +1,4 @@
 #!/usr/bin/env python3
-"""Lossless RSDD-SAR geometry augmentation with synchronized HBB/OBB XML.
-
-Defaults: 470 originals -> 500 train (270 original + 230 augmented),
-100 original validation, 100 original test. Only Pillow is required.
-Original files are copied byte-for-byte; augmented images are lossless PNG.
-"""
 
 from __future__ import annotations
 
@@ -93,12 +87,6 @@ def apply_geometry(image, operation):
 
 
 def transform_point(x, y, width, height, operation, offset=1.0):
-    """Transform a point; offset=1 for pixel centers, 0 for half-open edges.
-
-    PIL ROTATE_90 is visually counterclockwise. In image coordinates (y down),
-    its pixel-center mapping is (x,y) -> (y,width-1-x).
-    offset=-1 gives one-based inclusive VOC coordinates.
-    """
     xmax, ymax = width - offset, height - offset
     if operation == "identity":
         return x, y
@@ -165,8 +153,6 @@ def transform_obb(box, width, height, operation, angle_unit):
     elif abs(theta) > 2 * math.pi + 1e-5:
         raise ValueError("OBB angle exceeds 2*pi; if input angles are degrees, pass --angle_unit degrees")
     cx, cy = transform_point(cx, cy, width, height, operation)
-    # Rotate/reflect the width-axis direction. Keep w/h attached to that axis;
-    # swapping w/h as well as rotating theta would rotate the rectangle twice.
     vx, vy = math.cos(theta), math.sin(theta)
     vx, vy = {
         "identity": (vx,vy), "hflip": (-vx,vy), "vflip": (vx,-vy),
@@ -180,7 +166,6 @@ def transform_obb(box, width, height, operation, angle_unit):
 
 
 def transform_polygon(node, width, height, operation):
-    """Also update optional polygons when XML stores both boxes and corners."""
     pairs = []
     for key in list(node):
         if re.fullmatch(r"x\d+", key.tag):
@@ -352,8 +337,6 @@ def build_dataset(args):
             for source in sorted(groups[split],key=lambda item:item.source_id.casefold()):
                 write_sample(source,split,"identity")
 
-        # Round-robin source sampling balances descendants across training originals.
-        # Skip symmetric/no-op variants or duplicates rather than counting them twice.
         operation_orders = {source.source_id:rng.sample(list(OPERATIONS),len(OPERATIONS))
                             for source in groups["train"]}
         written = 0
@@ -407,7 +390,7 @@ def build_dataset(args):
                    "next_step":"Regenerate spatial/frequency priors; fit normalization and GLCM statistics on the new training split only."}
         (stage/"augmentation_summary.json").write_text(json.dumps(summary,ensure_ascii=False,indent=2),encoding="utf-8")
         if output.exists():
-            output.rmdir()  # Only an already-verified empty output directory is allowed.
+            output.rmdir()  
         stage.rename(output)
     print(f"Complete: {output}")
     print(json.dumps(summary["split_counts"],ensure_ascii=False))
