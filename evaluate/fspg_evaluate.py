@@ -1,21 +1,4 @@
 #!/usr/bin/env python3
-"""Evaluate FSPG-SAR with the published SGP-Lite metric protocol.
-
-The implementation follows the supplied manuscript-evaluation script:
-
-* FID uses ``pytorch-fid`` Inception-v3 2048-D activations.
-* SAR-FID uses the frozen self-supervised single-channel ResNet-18 encoder
-  exported by ``SPG-Lite/SAR-FID_train.py`` and its 128-D pre-projector
-  embedding.
-* PSNR, grayscale SSIM and LPIPS are calculated on strictly matched pairs.
-
-Current-project inference outputs are matched to RealSAR by case-insensitive
-filename stem, so ``P0001.jpg`` correctly pairs with ``P0001.png``.  Names of
-the legacy form ``source_2_target.png`` are supported only when no exact
-RealSAR stem exists and the suffix identifies an existing target. Only matched
-pairs enter either Frechet-distance calculation, and a manifest is saved for
-auditability.
-"""
 
 from __future__ import annotations
 
@@ -60,6 +43,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     parser.add_argument("--batch_size", "--batch-size", type=int, default=8)
     parser.add_argument("--workers", type=int, default=0)
+    parser.add_argument("--skip_fid", action="store_true",
+                        help="Skip optional Inception FID; SAR-FID, PSNR and SSIM still run.")
     parser.add_argument("--fid_image_size", "--fid-image-size", type=int, default=299)
     parser.add_argument(
         "--sar_image_size",
@@ -109,12 +94,6 @@ def list_images(directory: Path) -> List[Path]:
 
 
 def target_stem_from_output(path: Path, real_stems: Mapping[str, Path]) -> str:
-    """Prefer an exact name; interpret legacy suffixes only for known targets.
-
-    RSDD identifiers such as ``89_2_5`` contain the legacy delimiter as part
-    of their actual sample ID, so splitting before checking exact names
-    silently merges unrelated samples.
-    """
 
     stem = path.stem.casefold()
     if stem in real_stems:
@@ -301,13 +280,12 @@ def calculate_fid(
 
 
 class SARFIDEncoder(nn.Module):
-    """Architecture used by SGP-Lite's frozen 128-D SAR-FID export."""
 
     def __init__(self, feature_dim: int = 128):
         super().__init__()
         try:
             backbone = models.resnet18(weights=None)
-        except TypeError:  # torchvision < 0.13
+        except TypeError:  
             backbone = models.resnet18(pretrained=False)
         backbone.conv1 = nn.Conv2d(1, 64, 7, 2, 3, bias=False)
         backbone.fc = nn.Identity()
@@ -341,8 +319,6 @@ def load_sar_fid_encoder(checkpoint_path: Path, device: torch.device):
     model = SARFIDEncoder(feature_dim)
     expected = set(model.state_dict())
 
-    # Training checkpoints may additionally contain projector.*. SAR-FID uses
-    # only backbone + embedding, i.e. the representation before projection.
     state = {}
     for raw_name, value in raw_state.items():
         if not torch.is_tensor(value):
@@ -507,14 +483,10 @@ def main() -> None:
     )
     write_csv(output_dir / "paired_metrics.csv", pair_rows)
 
-    print("Calculating FID...")
-    fid = calculate_fid(
-        pairs,
-        device,
-        args.batch_size,
-        args.workers,
-        args.fid_image_size,
-    )
+    fid = None
+    if not args.skip_fid:
+        print("Calculating FID...")
+        fid = calculate_fid(pairs, device, args.batch_size, args.workers, args.fid_image_size)
     print("Calculating SAR-FID...")
     sar_fid, sar_metadata, sar_image_size = calculate_sar_fid(
         pairs,
@@ -541,8 +513,8 @@ def main() -> None:
             if lpips_metric is not None
             else {}
         ),
-        "FID_encoder": "pytorch-fid Inception-v3 2048-D",
-        "FID_input_size": args.fid_image_size,
+        "FID_encoder": None if args.skip_fid else "pytorch-fid Inception-v3 2048-D",
+        "FID_input_size": None if args.skip_fid else args.fid_image_size,
         "SAR-FID_encoder": (
             "SGP-Lite self-supervised single-channel ResNet-18 + "
             "128-D pre-projector embedding"
