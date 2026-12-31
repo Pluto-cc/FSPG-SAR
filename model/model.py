@@ -21,7 +21,7 @@ from fspg_encoder import rest_lite
 
 
 class ShipPriorAttention(nn.Module):
-    """The optional PriorSAR ship-attention path used by later SPG-Lite runs."""
+
 
     def __init__(self, in_chans: int = 1, hidden_channels: int = 8, window_size: int = 7):
         super().__init__()
