@@ -1,5 +1,3 @@
-"""FSPG-SAR model: SPG-Lite backbone with frequency-guided reconstruction."""
-
 from __future__ import annotations
 
 from pathlib import Path
@@ -9,8 +7,9 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from decoder import PSFCRDecoder
-from modules import (
+from fspg_decoder import PSFCRDecoder
+from fspg_modules import (
+    BaseDetailResidualBlock,
     FDTRB,
     FrequencyConditioner,
     LFPE,
@@ -18,7 +17,7 @@ from modules import (
     RRH,
     SFFG,
 )
-from rest import rest_lite
+from fspg_encoder import rest_lite
 
 
 class ShipPriorAttention(nn.Module):
@@ -66,6 +65,10 @@ class FSPGSAR(nn.Module):
 
     Training/details output is a mapping.  Ordinary evaluation returns only
     the final reconstructed SAR tensor for convenient deployment.
+
+    The explicit combination architecture_version="local_v3" and
+    refinement_version="base_detail" enables three local modulators and the
+    manuscript's AvgPool-based parallel refinement blocks, respectively.
     """
 
     def __init__(
@@ -78,11 +81,15 @@ class FSPGSAR(nn.Module):
         use_frequency_head: bool = True,
         use_ship_attention: bool = False,
         architecture_version: str = "legacy",
+        refinement_version: str = "legacy",
     ):
         super().__init__()
         if architecture_version not in {"legacy", "local_v2", "local_v3"}:
             raise ValueError(f"Unknown architecture version: {architecture_version!r}")
         self.architecture_version = architecture_version
+        if refinement_version not in {"legacy", "base_detail"}:
+            raise ValueError(f"Unknown refinement version: {refinement_version!r}")
+        self.refinement_version = refinement_version
         self.use_ship_attention = bool(use_ship_attention)
         self.ship_attention = (
             ShipPriorAttention(in_chans=1) if self.use_ship_attention else None
@@ -103,17 +110,16 @@ class FSPGSAR(nn.Module):
             architecture_version=architecture_version,
         )
 
-        # The refinement hierarchy and state-dict names match SPG-Lite.  This
-        # is the inherited *spatial* refinement path, so it must retain the
-        # original unscaled residual behaviour.  Frequency-specific
-        # corrections are already bounded inside FrequencyConditioner, SFFG
-        # and FDTRB; bounding this shared RRH residual would also suppress the
-        # land brightness and speckle detail learned by SPG-Lite.
+        # Preserve the original block for historical checkpoints. The
+        # explicit base_detail variant implements the manuscript's two
+        # AvgPool-based parallel blocks; its weights are not interchangeable
+        # with the sequential RRH weights.
         self.input_proj = nn.Sequential(
             nn.Conv2d(2, 32, 3, padding=1),
             nn.LeakyReLU(0.2, inplace=True),
         )
-        self.refine_layers = nn.Sequential(RRH(32), RRH(32))
+        refinement_block = BaseDetailResidualBlock if refinement_version == "base_detail" else RRH
+        self.refine_layers = nn.Sequential(refinement_block(32), refinement_block(32))
         self.output_proj = nn.Conv2d(32, 1, 3, padding=1)
 
     @staticmethod
@@ -129,7 +135,8 @@ class FSPGSAR(nn.Module):
             raise ValueError("PriorSAR and frequency-input batch sizes differ")
 
     def forward_details(
-        self, prior_sar: torch.Tensor, frequency_input: torch.Tensor
+        self, prior_sar: torch.Tensor, frequency_input: torch.Tensor,
+        compute_frequency_prediction: Optional[bool] = None,
     ) -> Dict[str, object]:
         self._validate_inputs(prior_sar, frequency_input)
         output_size = prior_sar.shape[-2:]
@@ -147,16 +154,15 @@ class FSPGSAR(nn.Module):
         spatial_features = self.encoder(encoder_input)
         frequency_features = self.frequency_encoder(frequency_input)
         decoded = self.decoder(
-            spatial_features, frequency_features, output_size
+            spatial_features, frequency_features, output_size,
+            compute_frequency_prediction=compute_frequency_prediction,
         )
         coarse = decoded["coarse"]
 
         refine_feature = self.input_proj(torch.cat((coarse, encoder_input), dim=1))
         refine_feature = self.refine_layers(refine_feature)
-        # Exact SPG-Lite RRH behaviour: do not scale or squash the inherited
-        # spatial correction.  In particular, a transferred SPG-Lite
-        # ``output_proj`` must have the same numerical effect before and after
-        # it is loaded into FSPG-SAR.
+        # Both variants retain an unscaled image-level residual addition.
+        # No activation follows this addition; export handles clipping.
         spatial_residual = self.output_proj(refine_feature)
         final = coarse + spatial_residual
 
@@ -183,19 +189,21 @@ class FSPGSAR(nn.Module):
         prior_sar: torch.Tensor,
         frequency_input: torch.Tensor,
         return_details: Optional[bool] = None,
+        compute_frequency_prediction: Optional[bool] = None,
     ):
-        details = self.forward_details(prior_sar, frequency_input)
+        details = self.forward_details(prior_sar, frequency_input, compute_frequency_prediction)
         if return_details is None:
             return_details = self.training
         return details if return_details else details["final"]
 
     def disable_frequency_paths(self) -> Dict[str, int]:
-        """Turn FSPG-only paths into frozen identities for the E1 baseline.
+        """Disable and freeze frequency paths for a diagnostic intervention.
 
         The inherited ResT, TAAC base, CAG base, bilinear decoder and RRH stay
         trainable.  Only LFPE and parameters that have no SPG-Lite counterpart
         are frozen.  Scalar residual gates are explicitly reset to zero before
-        freezing, making the forward path numerically reduce to SPG-Lite.
+        freezing. SPG-Lite equivalence additionally requires legacy refinement;
+        the base_detail blocks retain their own learned spatial processing.
         """
 
         frozen = 0
@@ -338,6 +346,11 @@ class FSPGSAR(nn.Module):
         frequency-specific branches keep their designed initialization.
         """
 
+        if self.refinement_version != "legacy":
+            raise ValueError(
+                "SPG-Lite warm-start requires legacy refinement. The base_detail "
+                "blocks have different parameters; train this revision in a new run."
+            )
         path = Path(checkpoint)
         if not path.is_file():
             raise FileNotFoundError(f"SPG-Lite checkpoint does not exist: {path}")
