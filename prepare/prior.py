@@ -1,11 +1,3 @@
-"""Standalone FSPG-SAR spatial and local-frequency prior construction.
-
-The formal ``physics_spectral`` path jointly constructs PriorSAR and a
-leakage-free analytic frequency input from user geometry, scattering, sensor,
-resolution, isotropic sea statistics and attributed-scattering-center parameters. RealSAR local
-FFT features remain a training-only target. The original SGP-Lite PriorSAR and
-PriorSAR-to-FFT path is retained as the explicit ``legacy`` ablation.
-"""
 
 from __future__ import annotations
 
@@ -20,9 +12,6 @@ from typing import Dict, Mapping, Optional, Sequence, Tuple
 import zlib
 import xml.etree.ElementTree as ET
 
-# Keep CPU-native libraries conservative on headless training servers.  These
-# defaults are applied before NumPy/OpenCV are imported and may still be
-# overridden explicitly in the shell environment.
 os.environ.setdefault("OMP_NUM_THREADS", "1")
 os.environ.setdefault("MKL_NUM_THREADS", "1")
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
@@ -40,13 +29,9 @@ if hasattr(cv2, "ocl"):
 faulthandler.enable(all_threads=True)
 
 
-# ============================================================================
-# Standalone SGP-Lite spatial PriorSAR implementation
-# ============================================================================
 
 
 def azimuth_modulation_factor(theta_deg: float, strength: float = 0.35) -> float:
-    """Return the AGSM ship-scattering factor for an image-plane azimuth."""
 
     theta_rad = np.deg2rad(theta_deg)
     factor = 1.0 + strength * np.cos(2.0 * theta_rad)
@@ -56,7 +41,6 @@ def azimuth_modulation_factor(theta_deg: float, strength: float = 0.35) -> float
 def pixel_to_log_backscatter(
     pixel_image: np.ndarray, calibration_factor: float = 1.0, eps: float = 1e-6
 ) -> np.ndarray:
-    """Convert an 8-bit intensity product to relative log-backscatter dB."""
 
     intensity = np.asarray(pixel_image, dtype=np.float64) / 255.0
     relative_sigma0 = calibration_factor * np.clip(intensity, eps, None)
@@ -66,7 +50,6 @@ def pixel_to_log_backscatter(
 def log_backscatter_to_pixel(
     log_backscatter_db: np.ndarray, calibration_factor: float = 1.0
 ) -> np.ndarray:
-    """Invert the relative-dB transform and return uint8 model input."""
 
     relative_sigma0 = np.power(10.0, np.asarray(log_backscatter_db) / 10.0)
     intensity = relative_sigma0 / calibration_factor
@@ -74,7 +57,6 @@ def log_backscatter_to_pixel(
 
 
 class _SPGLiteSARParameterExtractor:
-    """Original SGP-Lite mask and regional scattering-parameter extractor."""
 
     @staticmethod
     def _rotated_box_mask(
@@ -202,7 +184,6 @@ class _SPGLiteSARParameterExtractor:
         self.masks: Dict[str, np.ndarray] = {}
 
     def preprocess(self, denoise_sigma: float = 0.6) -> np.ndarray:
-        """Apply the original bilateral denoising and relative-dB conversion."""
 
         diameter = max(5, int(denoise_sigma * 10))
         if diameter % 2 == 0:
@@ -238,9 +219,6 @@ class _SPGLiteSARParameterExtractor:
         if land_threshold_mode == "global":
             land_foreground = legacy_foreground
         else:
-            # The more expensive local threshold is computed only for the
-            # explicit global_local ablation.  Previously it ran even in the
-            # default global mode and needlessly exercised another native path.
             _, otsu_image = cv2.threshold(
                 self.sar_image, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU
             )
@@ -258,14 +236,6 @@ class _SPGLiteSARParameterExtractor:
             "sea": final_sea,
             "land": final_land,
             "ship": final_ship,
-            # The annotation support is deliberately kept separate from the
-            # speckle-sensitive land threshold.  Coast extraction must follow
-            # this smooth semantic land/sea support, not thousands of tiny
-            # threshold components inside the land region.
-            # Keep the union of the original rotated land annotations here.
-            # mask_land_label may have been expanded to the legacy rectangular
-            # envelope for PriorSAR parameter extraction; that envelope is too
-            # coarse to represent an actual coastline.
             "semantic_land": self.mask_land_semantic.copy(),
             "all": self.mask_all,
             "ship_azimuth_map": np.where(final_ship, self.ship_azimuth_map, np.nan),
@@ -273,7 +243,6 @@ class _SPGLiteSARParameterExtractor:
         return self.masks
 
     def extract_parameters(self) -> Dict[str, object]:
-        """Extract sea/land/ship statistics in relative log-backscatter dB."""
 
         if not self.masks:
             self.segment_terrain()
@@ -338,11 +307,7 @@ class _SPGLiteSARParameterExtractor:
     def visualize_extraction(
         self, generated_image: np.ndarray, save_path: os.PathLike
     ) -> None:
-        """Save the same spatial-prior inspection panel used by SGP-Lite."""
 
-        # Import a non-interactive backend lazily.  Loading a GUI backend at
-        # module import can crash on headless Linux servers before one sample
-        # finishes, producing only "Segmentation fault (core dumped)".
         import matplotlib
 
         matplotlib.use("Agg", force=True)
@@ -374,7 +339,6 @@ class _SPGLiteSARParameterExtractor:
 
 
 class SARImageGenerator:
-    """Original SGP-Lite relative-dB PriorSAR generator with AGSM."""
 
     def __init__(
         self,
@@ -438,7 +402,7 @@ class SARImageGenerator:
         return self.scene_db
 
     def add_ships(self, num_ships: int = 3) -> np.ndarray:
-        del num_ships  # Ship count is determined by connected annotated masks.
+        del num_ships  
         if not self.ship_exit:
             return self.scene_db
 
@@ -530,7 +494,6 @@ ROUGHNESS_Q_KNOTS: Tuple[float, ...] = tuple(float(value) for value in range(0, 
 
 
 def _validate_roughness_q(value: float, name: str = "roughness_q") -> float:
-    """Validate and return one continuous normalized roughness control."""
 
     q = float(value)
     if not np.isfinite(q) or not ROUGHNESS_Q_MIN <= q <= ROUGHNESS_Q_MAX:
@@ -554,13 +517,6 @@ def _roughness_anchor_interpolation(
     *,
     logarithmic: bool = False,
 ) -> float:
-    """Interpolate continuously through q=0/50/100 anchor values.
-
-    A piecewise smoothstep keeps both the value and first derivative continuous
-    at the former ``normal`` operating point. Positive scale-like quantities
-    use logarithmic interpolation so that equal slider travel produces a
-    proportional rather than additive change.
-    """
 
     q = _validate_roughness_q(q)
     if q <= 50.0:
@@ -577,14 +533,6 @@ def _roughness_anchor_interpolation(
 
 
 def continuous_roughness_controls(q: float) -> Dict[str, float]:
-    """Map the UI slider to hidden continuous spectrum controls.
-
-    ``q`` is a normalized texture roughness index, not a measured RMS surface
-    height. Increasing q shortens correlation length, flattens spectral decay,
-    strengthens texture variation and tilts energy towards higher frequencies.
-    The anchors preserve the former smooth/normal/rough operating points while
-    removing their discontinuous three-bin interface.
-    """
 
     q = _validate_roughness_q(q)
     return {
@@ -602,13 +550,6 @@ def continuous_roughness_controls(q: float) -> Dict[str, float]:
 
 @dataclass(frozen=True)
 class SlidingWindowFFTConfig:
-    """Configuration for the local FFT analysis.
-
-    Frequencies are normalized by the maximum 2-D discrete frequency radius,
-    so ``radial_frequency`` lies in [0, 1].  Direction labels refer to the
-    orientation of the Fourier wave vector.  A spatial line/edge is orthogonal
-    to its dominant Fourier wave vector; this convention is saved in metadata.
-    """
 
     window_size: int = 64
     stride: int = 16
@@ -639,7 +580,6 @@ class SlidingWindowFFTConfig:
 
 @dataclass
 class FrequencyPriorResult:
-    """All frequency-domain products for one SAR image."""
 
     prior: np.ndarray
     raw_features: np.ndarray
@@ -654,7 +594,6 @@ class FrequencyPriorResult:
 
 
 def _grid_starts(length: int, window_size: int, stride: int) -> Sequence[int]:
-    """Return a deterministic sliding grid that always covers the far edge."""
 
     if length <= window_size:
         return (0,)
@@ -678,7 +617,6 @@ def _robust_uint8(image: np.ndarray, low: float = 1.0, high: float = 99.0) -> np
 
 
 def _write_image(path: os.PathLike, image: np.ndarray) -> None:
-    """Write an image safely even when the path contains non-ASCII text."""
 
     output = Path(path)
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -690,7 +628,6 @@ def _write_image(path: os.PathLike, image: np.ndarray) -> None:
 
 
 class SlidingWindowFFTExtractor:
-    """Extract a six-channel, spatially aligned local-frequency prior."""
 
     def __init__(
         self,
@@ -719,9 +656,6 @@ class SlidingWindowFFTExtractor:
         self._analysis_window, self._splat_window = self._make_windows()
         self._band_masks, self._direction_masks = self._make_frequency_masks()
         all_masks = self._band_masks + self._direction_masks
-        # Convert Boolean masks once into normalized float weights.  Reusing a
-        # fixed C-contiguous tensor avoids millions of temporary arrays from
-        # expressions such as power[mask] during a full-dataset run.
         self._frequency_weights = np.stack(
             [mask.astype(np.float32) / float(np.count_nonzero(mask)) for mask in all_masks],
             axis=0,
@@ -734,8 +668,6 @@ class SlidingWindowFFTExtractor:
         size = self.config.window_size
         hann_1d = np.hanning(size).astype(np.float32)
         analysis = np.outer(hann_1d, hann_1d).astype(np.float32)
-        # Exact Hann endpoints are zero.  A small floor ensures border pixels
-        # receive valid overlap-add weights when a window touches an image edge.
         splat = np.maximum(analysis, 0.05).astype(np.float32)
         return analysis, splat
 
@@ -752,8 +684,6 @@ class SlidingWindowFFTExtractor:
         mid = (radius >= self.config.low_cut) & (radius < self.config.mid_cut)
         high = radius >= self.config.mid_cut
 
-        # Undirected Fourier angle in [0, pi).  Horizontal and vertical are
-        # narrow sectors; both diagonal sectors are combined in one channel.
         angle = np.mod(np.arctan2(grid_y, grid_x), np.pi)
         half_width = np.deg2rad(self.config.direction_half_width_deg)
         directional = radius >= self.config.low_cut
@@ -771,16 +701,10 @@ class SlidingWindowFFTExtractor:
         return (low, mid, high), (horizontal, vertical, diagonal)
 
     def _patch_feature(self, patch: np.ndarray, patch_mean: float = 0.0) -> np.ndarray:
-        # Sliding slices are generally not C-contiguous because their row
-        # stride is the full image width.  Materialize one small contiguous
-        # float32 window before passing it to native FFT code.
         patch = np.array(patch, dtype=np.float32, order="C", copy=True)
         if self.config.remove_patch_mean:
             patch -= np.float32(patch_mean)
         windowed = np.multiply(patch, self._analysis_window, dtype=np.float32)
-        # Some server SciPy/NumPy binary combinations have segfaulted after
-        # repeated small FFT calls. OpenCV DFT keeps the operation in a stable
-        # float32 path and never overwrites the caller's input buffer.
         spectrum = cv2.dft(windowed, flags=cv2.DFT_COMPLEX_OUTPUT)
         magnitude = cv2.magnitude(spectrum[..., 0], spectrum[..., 1])
         power = cv2.multiply(magnitude, magnitude)
@@ -791,16 +715,11 @@ class SlidingWindowFFTExtractor:
         )
         power /= np.float32(self._window_power)
 
-        # Avoid NumPy/BLAS reductions in this long-running inner loop.
         values = np.empty(len(FREQUENCY_CHANNELS), dtype=np.float32)
         for channel, weight in enumerate(self._frequency_weights):
             values[channel] = np.float32(
                 cv2.sumElems(cv2.multiply(weight, power))[0]
             )
-        # Radial bands retain log-energy.  Directional channels instead encode
-        # proportions of directional energy, preventing them from becoming
-        # three redundant copies of total local power.  The three ratios sum
-        # to one for every FFT patch (up to floating-point precision).
         np.log1p(values[:3], out=values[:3])
         direction_total = float(np.sum(values[3:], dtype=np.float32))
         if direction_total > 1e-12:
@@ -815,8 +734,6 @@ class SlidingWindowFFTExtractor:
         pad_bottom = max(0, size - height)
         pad_right = max(0, size - width)
         if pad_bottom or pad_right:
-            # REFLECT_101 requires an axis length > 1; REPLICATE is the safe
-            # fallback for degenerate synthetic inputs.
             border = cv2.BORDER_REFLECT_101 if min(height, width) > 1 else cv2.BORDER_REPLICATE
             image = cv2.copyMakeBorder(image, 0, pad_bottom, 0, pad_right, border)
         return image, (height, width)
@@ -864,10 +781,6 @@ class SlidingWindowFFTExtractor:
                         f"Region mask '{name}' has shape {region.shape}, expected {image_shape}"
                     )
 
-        # Smooth the semantic support and eliminate small isolated components
-        # before computing its boundary.  In the normal XML-driven path,
-        # semantic_land is the annotation envelope; the fallback cleans the
-        # threshold mask for data without land annotations.
         semantic_u8 = semantic_land.astype(np.uint8)
         smooth_size = max(3, 2 * min(coast_width, 3) + 1)
         smooth_kernel = cv2.getStructuringElement(
@@ -902,7 +815,6 @@ class SlidingWindowFFTExtractor:
 
     @staticmethod
     def global_spectrum(image: np.ndarray) -> np.ndarray:
-        """Return a centered, display-ready global log-magnitude spectrum."""
 
         image = np.asarray(image, dtype=np.float32)
         height, width = image.shape
@@ -926,7 +838,6 @@ class SlidingWindowFFTExtractor:
         masks: Optional[Mapping[str, np.ndarray]] = None,
         source: str = "real_sar_relative_db",
     ) -> FrequencyPriorResult:
-        """Compute local FFT maps and return full-resolution aligned products."""
 
         image = np.asarray(image, dtype=np.float32)
         if image.ndim != 2:
@@ -946,9 +857,6 @@ class SlidingWindowFFTExtractor:
         col_starts = _grid_starts(padded_width, size, self.config.stride)
         splat = self._splat_window
 
-        # Patch means are read from an integral image in O(1).  This removes a
-        # native np.mean reduction over a non-contiguous slice for every FFT
-        # window (the operation implicated by the server faulthandler trace).
         integral = np.zeros((padded_height + 1, padded_width + 1), dtype=np.float64)
         integral[1:, 1:] = np.cumsum(
             np.cumsum(padded, axis=0, dtype=np.float64), axis=1, dtype=np.float64
@@ -973,9 +881,6 @@ class SlidingWindowFFTExtractor:
                 np.multiply(
                     feature[:, None, None], splat[None, :, :], out=weighted_feature
                 )
-                # Add on contiguous buffers. The destination slices inherit
-                # full-image row strides, and in-place NumPy ufuncs on these
-                # non-contiguous views are the reported server segfault site.
                 accumulator_region = np.array(
                     accumulator[:, top:bottom, left:right],
                     dtype=np.float32,
@@ -1022,16 +927,6 @@ class SlidingWindowFFTExtractor:
 
 @dataclass(frozen=True)
 class PhysicalSpectralConfig:
-    """UI-level roughness controls plus hidden system spectrum parameters.
-
-    The implementation is a lightweight image-domain approximation, not a raw
-    echo simulator.  It follows recent resolution-aware speckle, physics-based
-    domain-randomization and attributed-scattering-center ideas while keeping
-    the six-channel FSPG-SAR interface unchanged. Normal users select only the
-    continuous normalized roughness controls ``land_roughness_q`` and
-    ``sea_roughness_q``; the remaining values are fixed by the dataset/system
-    profile and are not required UI inputs.
-    """
 
     land_roughness_q: float = ROUGHNESS_Q_DEFAULT_LAND
     sea_roughness_q: float = ROUGHNESS_Q_DEFAULT_SEA
@@ -1079,7 +974,6 @@ class PhysicalSpectralConfig:
             raise ValueError("ship_scattering_centers must be positive")
 
     def resolved_region_parameters(self, region: str) -> Dict[str, object]:
-        """Resolve one continuous UI roughness value into PSD parameters."""
 
         if region == "land":
             roughness_q = self.land_roughness_q
@@ -1096,8 +990,6 @@ class PhysicalSpectralConfig:
             slope = self.sea_spectral_slope
             strength = self.sea_texture_strength_db
             scatterers = self.sea_scatterers_per_cell
-            # Sea texture is isotropic: direction has no effect because both
-            # correlation axes are equal.
             direction = 0.0
         else:
             raise ValueError(f"Unsupported roughness-controlled region: {region}")
@@ -1118,13 +1010,6 @@ class PhysicalSpectralConfig:
 
 
 class PhysicalSpectralPriorGenerator:
-    """Generate co-registered spatial and analytic spectral priors.
-
-    Radiometric means are read from the regional parameter file.  Spatial
-    correlation, direction, speckle and sensor response are independently
-    controlled by ``PhysicalSpectralConfig``; consequently two scenes can have
-    the same regional mean while retaining different high-frequency content.
-    """
 
     def __init__(
         self,
@@ -1185,8 +1070,6 @@ class PhysicalSpectralPriorGenerator:
         )
         spectrum = np.asarray((1.0 + radial) ** (-float(slope)), dtype=np.float64)
 
-        # A Gaussian approximation of the range/azimuth modulation-transfer
-        # function enforces a sensor-dependent high-frequency cutoff.
         sigma_x = self.config.azimuth_resolution_m / (
             2.355 * self.config.pixel_spacing_m
         )
@@ -1199,8 +1082,6 @@ class PhysicalSpectralPriorGenerator:
             * (sigma_x**2 * fx**2 + sigma_y**2 * fy**2)
         )
         texture_scale = max(float(texture_strength_db), 0.0) ** 2
-        # Resolution-aware speckle floor: fewer independent scatterers and
-        # fewer looks retain more broad-band energy.
         speckle_floor = 1.0 / (
             max(float(scatterers_per_cell), 1e-6)
             * max(self.config.equivalent_looks, 1e-6)
@@ -1225,9 +1106,6 @@ class PhysicalSpectralPriorGenerator:
         if scatterers_per_cell >= 8.0:
             return self.rng.gamma(looks, 1.0 / looks, self.image_size)
 
-        # Non-fully-developed speckle approximation for sparse effective
-        # scatterers, inspired by Xu (IEEE GRSL 2022).  It explicitly sums
-        # random complex phasors and then averages independent looks.
         count = max(1, int(round(scatterers_per_cell)))
         look_count = max(1, int(round(looks)))
         intensity = np.zeros(self.image_size, dtype=np.float64)
@@ -1290,12 +1168,6 @@ class PhysicalSpectralPriorGenerator:
         return linear + gaussian_filter(response, sigma=(sigma_y, sigma_x))
 
     def _radiometric_frequency_gain(self, region: str) -> float:
-        """Map user Sigma0/mean dB to a bounded frequency-energy gain.
-
-        Sigma0 controls radiometric brightness and total texture energy, while
-        roughness controls how that energy is distributed across frequencies.
-        The -10 dB reference keeps typical sea/land values in a stable range.
-        """
 
         mean_db = float(self.params.get(region, {}).get("mean_db", -10.0))
         return float(np.clip(10.0 ** ((mean_db + 10.0) / 20.0), 0.25, 3.0))
@@ -1330,10 +1202,6 @@ class PhysicalSpectralPriorGenerator:
         raw = np.zeros((6, *self.image_size), dtype=np.float32)
         descriptors = {}
         for name, power in spectra.items():
-            # Every q value follows the same analytic route:
-            # q -> correlation/slope/strength -> PSD -> six band/direction
-            # statistics.  The training profile supplies continuous q labels;
-            # it never bypasses the PSD with target-derived templates.
             descriptors[name] = self._descriptor(
                 power,
                 energy_gain=self._radiometric_frequency_gain(name),
@@ -1344,17 +1212,12 @@ class PhysicalSpectralPriorGenerator:
         coast = regions[3].astype(bool)
         if np.any(coast):
             coast_value = 0.5 * (descriptors["land"] + descriptors["sea"])
-            # MLCL-style local contrast enters only at the semantic boundary:
-            # a stronger user-specified land/sea scattering contrast predicts
-            # more boundary high-frequency energy without copying RealSAR.
             land_db = float(self.params.get("land", {}).get("mean_db", 0.0))
             sea_db = float(self.params.get("sea", {}).get("mean_db", 0.0))
             contrast_gain = 1.0 + np.clip(abs(land_db - sea_db) / 20.0, 0.0, 1.0)
             coast_value[2] *= np.float32(contrast_gain)
             raw[:, coast] = coast_value[:, None]
 
-            # The semantic coast normal supplies a spatially varying direction
-            # cue instead of deriving it from random pixel variance.
             semantic = np.asarray(
                 self.masks.get("semantic_land", self.masks.get("land")), dtype=np.float32
             )
@@ -1479,12 +1342,6 @@ class PhysicalSpectralPriorGenerator:
     def generate_frequency_input(
         self, spatial_prior_db: np.ndarray
     ) -> FrequencyPriorResult:
-        """Generate only the analytic frequency condition.
-
-        ``spatial_prior_db`` is used solely for the diagnostic global-spectrum
-        preview. The six conditioning channels come from Sigma0, roughness,
-        semantic masks and ship geometry, not from an FFT of PriorSAR.
-        """
 
         reference = np.asarray(spatial_prior_db, dtype=np.float64)
         if reference.shape != self.image_size:
@@ -1503,9 +1360,6 @@ class PhysicalSpectralPriorGenerator:
         land_parameters = self.config.resolved_region_parameters("land")
         sea_parameters = self.config.resolved_region_parameters("sea")
 
-        # Full-resolution spectra shape the spatial random fields. A separate
-        # window-sized spectrum is integrated by the same masks as the local
-        # FFT target, keeping descriptors valid for arbitrary image sizes.
         spatial_spectra = self._make_region_spectra((height, width))
         descriptor_size = int(self.fft_config.window_size)
         descriptor_spectra = self._make_region_spectra(
@@ -1574,12 +1428,6 @@ class PhysicalSpectralPriorGenerator:
 
 
 def save_frequency_prior(path: os.PathLike, result: FrequencyPriorResult) -> None:
-    """Atomically save the lossless prior and its extraction metadata.
-
-    Writing directly to the destination leaves a truncated NPZ when a disk
-    becomes full. A sibling temporary file is completed first and replaces the
-    destination only after the ZIP archive closes successfully.
-    """
 
     output = Path(path)
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -1634,14 +1482,10 @@ def save_frequency_prior(path: os.PathLike, result: FrequencyPriorResult) -> Non
 
 
 def load_frequency_prior(path: os.PathLike, normalized: bool = True) -> np.ndarray:
-    """Load a CHW frequency prior from an FSPG-SAR ``.npz`` product."""
 
     with np.load(path, allow_pickle=False) as data:
         key = "frequency_prior" if normalized else "raw_frequency_features"
         if not normalized and key not in data and "raw_log_energy" in data:
-            # Read compatibility for version-1 products only.  Such products
-            # still need regeneration because their directional definition is
-            # absolute energy rather than a ratio.
             key = "raw_log_energy"
         if key not in data:
             raise KeyError(f"'{key}' not found in frequency-prior file: {path}")
@@ -1711,14 +1555,6 @@ def _load_raw_frequency_with_regions(
 def fit_roughness_profile(
     roots: Sequence[os.PathLike], output_path: os.PathLike
 ) -> Mapping[str, object]:
-    """Fit continuous train-only roughness labels from RealSAR frequency targets.
-
-    Each image contributes at most one descriptor per semantic region, so large
-    regions do not dominate the calibration. A three-band spectral centroid is
-    robustly mapped from the training-set 5th/95th percentiles to q in [0, 100].
-    The resulting per-stem q values supervise the analytic q->PSD input path;
-    validation/test images never receive a target-derived assignment.
-    """
 
     files = _frequency_files(roots)
     samples: Dict[str, list] = {"land": [], "sea": []}
@@ -1779,8 +1615,6 @@ def fit_roughness_profile(
         for (stem, _, _), roughness_q in zip(region_samples, q_values):
             assignments.setdefault(stem, {})[region_name] = float(roughness_q)
 
-        # Diagnostic empirical curve. It is saved for auditing and plotting,
-        # but generation always follows the analytic q->PSD route.
         descriptor_knots = []
         bandwidth = 12.5
         for knot in ROUGHNESS_Q_KNOTS:
@@ -1905,7 +1739,6 @@ def load_roughness_profile(path: os.PathLike) -> Mapping[str, object]:
 def fit_frequency_standardization(
     roots: Sequence[os.PathLike], output_path: os.PathLike
 ) -> Dict[str, np.ndarray]:
-    """Fit channel-wise mean/std using only frequency products under roots."""
 
     files = _frequency_files(roots)
     count = 0
@@ -1965,7 +1798,6 @@ def load_frequency_standardization(path: os.PathLike) -> Dict[str, np.ndarray]:
 def apply_frequency_standardization(
     roots: Sequence[os.PathLike], stats_path: os.PathLike
 ) -> int:
-    """Apply one train-fitted transform to every listed split, in place."""
 
     stats = load_frequency_standardization(stats_path)
     mean = stats["mean"]
@@ -2003,7 +1835,6 @@ def apply_frequency_standardization(
 
 
 def make_frequency_preview(prior: np.ndarray) -> np.ndarray:
-    """Create a labelled 2x3 colour preview without changing stored data."""
 
     prior = np.asarray(prior, dtype=np.float32)
     if prior.ndim != 3 or prior.shape[0] != len(FREQUENCY_CHANNELS):
@@ -2031,7 +1862,6 @@ def make_frequency_preview(prior: np.ndarray) -> np.ndarray:
 
 
 class SARParameterExtractor(_SPGLiteSARParameterExtractor):
-    """SGP-Lite parameter extractor with an added local-FFT prior method."""
 
     def extract_frequency_prior(
         self,
@@ -2226,8 +2056,6 @@ def _build_parser() -> argparse.ArgumentParser:
             f"and 100 is rough. Default: {ROUGHNESS_Q_DEFAULT_SEA:g}."
         ),
     )
-    # Read compatibility for old preprocessing commands. New UI and scripts
-    # must use the continuous *_roughness_q arguments above.
     parser.add_argument(
         "--land_roughness",
         choices=("smooth", "normal", "rough"),
@@ -2258,9 +2086,6 @@ def _build_parser() -> argparse.ArgumentParser:
             "falls back to the fixed q values."
         ),
     )
-    # Hidden system-profile parameters. They remain parseable for reproducible
-    # ablations and expert JSON overrides, but normal users/UI code should not
-    # need to provide them.
     parser.add_argument("--range_resolution_m", type=float, default=3.0, help=argparse.SUPPRESS)
     parser.add_argument("--azimuth_resolution_m", type=float, default=3.0, help=argparse.SUPPRESS)
     parser.add_argument("--pixel_spacing_m", type=float, default=1.0, help=argparse.SUPPRESS)
@@ -2385,7 +2210,6 @@ def _physical_config_from_args(args: argparse.Namespace) -> PhysicalSpectralConf
 def _index_unique_files(
     root: Path, extensions: Sequence[str], description: str
 ) -> Dict[str, Path]:
-    """Index files recursively by stem and reject ambiguous duplicate names."""
 
     allowed = {extension.lower() for extension in extensions}
     index: Dict[str, Path] = {}
@@ -2558,10 +2382,6 @@ def main() -> None:
         normalization=args.frequency_normalization,
     )
     config.validate()
-    # Input and target statistics are intentionally independent. Generation
-    # always writes raw frequency_input; after the synchronized split, fit its
-    # own statistics on frequency_input/train only. The target may optionally
-    # use pre-fitted RealSAR statistics through ``config``.
     input_config = SlidingWindowFFTConfig(
         window_size=config.window_size,
         stride=config.stride,
@@ -2590,8 +2410,6 @@ def main() -> None:
     if args.prior_model == "legacy" and roughness_profile is not None:
         raise ValueError("--roughness_profile is only valid with physics_spectral")
 
-    # This stage always constructs one complete, unsplit corpus.  A separate
-    # random-split program must later move/copy paired products consistently.
     directories: Dict[str, Path] = {
         category: output_root / category
         for category in (
@@ -2729,9 +2547,6 @@ def main() -> None:
                     profile_assigned += 1
                 else:
                     profile_fallback += 1
-            # Keep the spatial PriorSAR exactly on the established SGP-Lite
-            # path. Frequency roughness is an auxiliary condition and must not
-            # be rendered as a second layer of texture/speckle in scattering.
             generator = SARImageGenerator(
                 str(parameter_path),
                 extractor.masks,
