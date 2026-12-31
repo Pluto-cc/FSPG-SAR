@@ -429,7 +429,7 @@ def parser():
     result.add_argument("--angle_unit",choices=("radians","degrees"),default="radians",
                         help="Input robndbox angle unit; output always uses radians for FSPG-SAR compatibility")
     result.add_argument("--hbb_convention",choices=("half_open","inclusive","voc1"),default="half_open",
-                        help="half_open: zero-based [xmin,xmax), matching prior.py; inclusive: zero-based pixel endpoints; voc1: one-based inclusive")
+                        help="half_open: zero-based [xmin,xmax), matching fspg_prior.py; inclusive: zero-based pixel endpoints; voc1: one-based inclusive")
     result.add_argument("--dry_run",action="store_true",help="Validate all 470 image/XML pairs and print counts without writing a dataset")
     return result
 
