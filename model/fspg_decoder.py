@@ -1,13 +1,12 @@
-"""Progressive spatial-frequency collaborative decoder for FSPG-SAR."""
 
 from __future__ import annotations
 
-from typing import Dict, Sequence, Tuple
+from typing import Dict, Optional, Sequence, Tuple
 
 import torch
 import torch.nn as nn
 
-from modules import (
+from fspg_modules import (
     BilinearUpsample,
     FDTRB,
     FrequencyConditioner,
@@ -20,11 +19,6 @@ from modules import (
 
 
 class PSFCRDecoder(nn.Module):
-    """SPG-Lite hierarchy upgraded with progressive dual-domain interaction.
-
-    ResT scales, bilinear upsampling and local supervision remain inherited.
-    Every skip stage uses SFFG and every reconstruction stage uses FDTRB.
-    """
 
     def __init__(
         self,
@@ -63,18 +57,11 @@ class PSFCRDecoder(nn.Module):
         self.reconstruct1 = FDTRB(d1, f1)
 
         self.up1 = BilinearUpsample(d1, d1, 4)
-        # The full-resolution stage uses local Haar responses only.  Keeping
-        # the smooth FFT prior out of this stage prevents visible prior-shaped
-        # waves in the final image.
         self.reconstruct0 = FDTRB(d1, None)
 
-        # Keep V2's two-stage topology for its existing checkpoints. V3 adds
-        # the paper's third zero-start modulator at stage 1 (1/4 resolution).
-        # Neither local architecture injects frequency at full resolution.
         if self.architecture_version in {"local_v2", "local_v3"}:
             self.local_mod3 = LocalSpatialFrequencyModulator(d3, f3)
             self.local_mod2 = LocalSpatialFrequencyModulator(d2, f2)
-        # Names are retained from LiteDecoder for output-head weight transfer.
         self.seg = nn.Conv2d(d1, out_channels, 1)
         self.activation = nn.Tanh()
 
@@ -95,6 +82,7 @@ class PSFCRDecoder(nn.Module):
         spatial_features,
         frequency_features,
         output_size: Tuple[int, int],
+        compute_frequency_prediction: Optional[bool] = None,
     ) -> Dict[str, object]:
         s1, s2, s3, s4 = spatial_features
         f1, f2, f3, f4 = frequency_features
@@ -102,9 +90,6 @@ class PSFCRDecoder(nn.Module):
         decoder_features = {}
 
         if self.architecture_version in {"local_v2", "local_v3"}:
-            # The legacy global conditioner is retained in the state dict for
-            # checkpoint compatibility, but V2 deliberately preserves the C2
-            # bottleneck and performs spatial conditioning at aligned scales.
             x = s4
         else:
             x = self.bottleneck_condition(s4, f4)
@@ -143,7 +128,8 @@ class PSFCRDecoder(nn.Module):
 
         auxiliary_output = sum(auxiliary) if auxiliary else None
         frequency_prediction = None
-        if self.use_frequency_head and self.training:
+        predict_frequency = self.training if compute_frequency_prediction is None else compute_frequency_prediction
+        if self.use_frequency_head and predict_frequency:
             frequency_head_feature = (
                 decoder_features["decoder_stage_2"]
                 if self.architecture_version in {"local_v2", "local_v3"}
