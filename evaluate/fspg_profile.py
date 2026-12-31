@@ -1,12 +1,4 @@
 #!/usr/bin/env python3
-"""Measure FSPG-SAR parameters, MACs, FLOPs and inference latency.
-
-The default benchmark is the current local_v2 student path with batch size 1 and two
-256x256 inputs: one PriorSAR channel and six PriorSAR-derived frequency
-channels. Complexity is reported per image with the convention 1 MAC = 2
-FLOPs. Counts cover profiler-supported operators. Latency excludes data loading,
-frequency extraction, context padding and file I/O.
-"""
 
 from __future__ import annotations
 
@@ -34,8 +26,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--batch_size", type=int, default=1)
     parser.add_argument("--device", default="cuda:0" if torch.cuda.is_available() else "cpu")
     parser.add_argument("--decode_channels", type=int, default=None)
-    parser.add_argument("--architecture_version", choices=("local_v2", "legacy"), default="local_v2",
+    parser.add_argument("--architecture_version", choices=("local_v2", "local_v3", "legacy"), default="local_v3",
                         help="Architecture without a checkpoint; trained checkpoints determine their own topology.")
+    parser.add_argument("--refinement_version", choices=("legacy", "base_detail"), default="base_detail",
+                        help="Refinement without a checkpoint; saved tensor topology takes precedence.")
     parser.add_argument("--use_ship_attention", action="store_true",
                         help="Instantiate optional ship attention when no checkpoint is supplied.")
     parser.add_argument(
@@ -106,27 +100,30 @@ def checkpoint_options(payload, decode_override: Optional[int]):
     state = clean_state_dict(extract_state_dict(payload))
     width = int(state["decoder.seg.weight"].shape[1]) if "decoder.seg.weight" in state else 64
     decode_channels = int(decode_override or saved.get("decode_channels") or width)
-    # State keys reflect the actual modules even when saved flags are absent
-    # or the loss preset omitted a frequency head despite no_frequency_head=False.
     architecture = saved.get("architecture_version", "legacy")
-    if any(name.startswith("decoder.local_mod") for name in state):
+    if any(name.startswith("decoder.local_mod1.") for name in state):
+        architecture = "local_v3"
+    elif any(name.startswith("decoder.local_mod") for name in state):
         architecture = "local_v2"
+    has_base_detail = any(
+        name.startswith("refine_layers.") and
+        (".base_branch." in name or ".detail_branch." in name)
+        for name in state
+    )
+    has_legacy = any(name.startswith(("refine_layers.0.conv.", "refine_layers.1.conv.")) for name in state)
+    if has_base_detail and has_legacy:
+        raise ValueError("Checkpoint mixes legacy and base_detail refinement tensors")
     return {
         "decode_channels": decode_channels,
         "use_lsm": any(name.startswith(("decoder.lsm1.", "decoder.lsm2.", "decoder.lsm3.")) for name in state),
         "use_frequency_head": any(name.startswith("decoder.frequency_head.") for name in state),
         "use_ship_attention": any(name.startswith("ship_attention.") for name in state),
         "architecture_version": str(architecture),
+        "refinement_version": "base_detail" if has_base_detail else "legacy",
     }
 
 
 def parameter_counts(model):
-    """Keep total registered parameters separate from training-only heads.
-
-    Excluding auxiliary heads is not pruning: other registered compatibility
-    branches can still be present. requires_grad does not recover training's
-    optimizer/freezing policy from a state dict.
-    """
     parameters = dict(model.named_parameters())
     heads = ("decoder.lsm1.", "decoder.lsm2.", "decoder.lsm3.", "decoder.frequency_head.")
     total = sum(value.numel() for value in parameters.values())
@@ -177,7 +174,6 @@ def forward_model(model, prior, frequency):
 
 
 def count_executed_flops(model, inputs, device: torch.device):
-    """Use PyTorch's operator profiler to count executed Conv/Linear/BMM FLOPs."""
 
     activities = [torch.profiler.ProfilerActivity.CPU]
     if device.type == "cuda":
@@ -278,7 +274,8 @@ def main() -> None:
         options = dict(decode_channels=args.decode_channels or 64,
                        use_lsm=bool(args.use_lsm), use_frequency_head=not args.no_frequency_head,
                        use_ship_attention=bool(args.use_ship_attention),
-                       architecture_version=args.architecture_version)
+                       architecture_version=args.architecture_version,
+                       refinement_version=args.refinement_version)
 
     model = FSPGSAR(
         pretrained_backbone=False,
@@ -304,7 +301,6 @@ def main() -> None:
         raise RuntimeError(f"Unexpected model output {tuple(output.shape)}, expected {expected}")
 
     total_parameters, auxiliary_parameters, trainable_parameters = parameter_counts(model)
-    # Count once in FP32. Operation counts are independent of latency precision.
     total_flops, counted_operators, uncounted_operators = count_executed_flops(model, inputs, device)
     flops_per_image = total_flops / args.batch_size
     macs_per_image = flops_per_image / 2.0
@@ -358,6 +354,7 @@ def main() -> None:
     print(f"  PriorSAR input:        {result['input_prior']}")
     print(f"  Frequency input:       {result['input_frequency']}")
     print(f"  Architecture:          {options['architecture_version']}")
+    print(f"  Refinement:            {options['refinement_version']}")
     print(f"  Parameters:            {result['parameters_m']:.3f} M ({total_parameters:,})")
     print(f"  Training-only heads:   {auxiliary_parameters / 1e6:.3f} M ({auxiliary_parameters:,})")
     print(f"  Excluding those heads: {result['parameters_excluding_training_heads_m']:.3f} M")
